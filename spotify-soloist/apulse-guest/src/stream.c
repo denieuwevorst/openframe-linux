@@ -27,6 +27,7 @@ static int stream_open_pcm(pa_stream *s);
 static void stream_schedule_reopen(pa_stream *s);
 static void stream_arm_underflow(pa_stream *s);
 static void stream_cancel_underflow(pa_stream *s);
+static void stream_notify_writable(pa_stream *s);
 
 static void
 adjust_attr(pa_stream *s, const pa_buffer_attr *in)
@@ -314,6 +315,7 @@ io_cb(pa_mainloop_api *a, pa_io_event *e, int fd, pa_io_event_flags_t events,
         if (s->started_cb)
             s->started_cb(s, s->started_cb_userdata);
         s->started_cb = NULL;
+        stream_notify_writable(s);
     }
 }
 
@@ -1306,6 +1308,28 @@ stream_writable_bytes(pa_stream *s)
     if (fs)
         room_ring -= room_ring % fs;
     return room_ring;
+}
+
+static void
+stream_notify_writable(pa_stream *s)
+{
+    size_t writable;
+
+    if (!s->write_cb)
+        return;
+    writable = stream_writable_bytes(s);
+    if (writable > 0)
+        s->write_cb(s, writable, s->write_cb_userdata);
+}
+
+SHIM_EXPORT
+void
+pa_stream_set_write_callback(pa_stream *s, pa_stream_request_cb_t cb, void *u)
+{
+    shim_api("pa_stream_set_write_callback");
+    s->write_cb = cb;
+    s->write_cb_userdata = u;
+    stream_notify_writable(s);
 }
 
 SHIM_EXPORT

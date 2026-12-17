@@ -982,7 +982,8 @@ main(void)
 		fprintf(stderr, "%s\n", dlerror());
 		return 1;
 	}
-	if (!dlsym(handle, "pa_context_new"))
+	if (!dlsym(handle, "pa_context_new") ||
+	    !dlsym(handle, "pa_stream_set_write_callback"))
 		return 1;
 	dlclose(handle);
 	return 0;

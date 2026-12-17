@@ -132,6 +132,8 @@ struct pa_stream {
     void *started_cb_userdata;
     pa_stream_notify_cb_t underflow_cb;
     void *underflow_cb_userdata;
+    pa_stream_request_cb_t write_cb;
+    void *write_cb_userdata;
     pa_usec_t configured_sink_usec;
     snd_pcm_format_t alsa_fmt;
     size_t alsa_fs;
