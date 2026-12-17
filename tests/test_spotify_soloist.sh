@@ -967,7 +967,7 @@ grep -qE -- '-rw------- .* \.?/etc/openframe-spotify-soloist/service.env' <<< "$
 	bad "verbose environment conffile is not mode 0600"
 dpkg-deb -x "$main" "$work/extracted"
 readelf -d "$work/extracted/usr/lib/openframe-spotify-soloist/shim/libpulse.so.0" |
-	grep -q '(SONAME).*\\[libpulse.so.0\\]' ||
+	grep -Fq 'Library soname: [libpulse.so.0]' ||
 	bad "Pulse shim has no SONAME for Soloist dlopen"
 cat > "$work/dlopen-pulse.c" <<'DLOPEN'
 #include <dlfcn.h>
