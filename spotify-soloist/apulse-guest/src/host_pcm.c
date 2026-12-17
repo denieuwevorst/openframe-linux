@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 struct of_host_pcm {
@@ -24,6 +25,7 @@ struct of_host_pcm {
 	snd_pcm_uframes_t buffer;
 	int64_t accepted;
 	int64_t acknowledged;
+	int64_t clock_usec;
 };
 
 struct of_host_hw_params {
@@ -93,6 +95,7 @@ receive_packet(snd_pcm_t *pcm, struct of_audio_packet *response)
 {
 	ssize_t length;
 
+	(void)pcm;
 	while ((length = recv(pcm->fd, response, sizeof(*response), 0)) < 0) {
 		if (errno == EINTR)
 			continue;
@@ -103,9 +106,6 @@ receive_packet(snd_pcm_t *pcm, struct of_audio_packet *response)
 	    response->version != OF_AUDIO_VERSION)
 		return -EPROTO;
 	if (response->type == OF_AUDIO_ACK) {
-		pcm->acknowledged += (int64_t)response->frames;
-		if (pcm->acknowledged > pcm->accepted)
-			pcm->acknowledged = pcm->accepted;
 		return 0;
 	}
 	return response->type == OF_AUDIO_ERROR && response->error ?
@@ -132,16 +132,34 @@ drain_acks(snd_pcm_t *pcm)
 
 	fcntl(pcm->fd, F_SETFL, flags | O_NONBLOCK);
 	while ((length = recv(pcm->fd, &response, sizeof(response), 0)) ==
-	    (ssize_t)sizeof(response)) {
-		if (response.magic == OF_AUDIO_MAGIC &&
-		    response.version == OF_AUDIO_VERSION &&
-		    response.type == OF_AUDIO_ACK) {
-			pcm->acknowledged += response.frames;
-			if (pcm->acknowledged > pcm->accepted)
-				pcm->acknowledged = pcm->accepted;
-		}
-	}
+	    (ssize_t)sizeof(response))
+		;
 	fcntl(pcm->fd, F_SETFL, flags);
+}
+
+static int64_t
+monotonic_usec(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+static void
+advance_clock(snd_pcm_t *pcm)
+{
+	int64_t now, elapsed;
+
+	if (!pcm->clock_usec || pcm->state != SND_PCM_STATE_RUNNING ||
+	    !pcm->rate)
+		return;
+	now = monotonic_usec();
+	elapsed = now - pcm->clock_usec;
+	pcm->clock_usec = now;
+	pcm->acknowledged += (int64_t)((uint64_t)elapsed * pcm->rate / 1000000);
+	if (pcm->acknowledged > pcm->accepted)
+		pcm->acknowledged = pcm->accepted;
 }
 
 int
@@ -207,6 +225,7 @@ snd_pcm_drop(snd_pcm_t *pcm)
 
 	if (!error) {
 		pcm->accepted = pcm->acknowledged = 0;
+		pcm->clock_usec = 0;
 		pcm->state = SND_PCM_STATE_PREPARED;
 	}
 	return error;
@@ -229,10 +248,18 @@ snd_pcm_nonblock(snd_pcm_t *pcm, int nonblock)
 snd_pcm_sframes_t
 snd_pcm_avail(snd_pcm_t *pcm)
 {
+	int64_t outstanding;
+
 	drain_acks(pcm);
-	return pcm->accepted - pcm->acknowledged >=
-		(snd_pcm_sframes_t)pcm->buffer ? 0 :
-		(snd_pcm_sframes_t)pcm->period;
+	advance_clock(pcm);
+	outstanding = pcm->accepted - pcm->acknowledged;
+	if (outstanding >= (int64_t)pcm->buffer) {
+		usleep(20000);
+		return 0;
+	}
+	return (snd_pcm_sframes_t)(pcm->buffer - outstanding <
+		(snd_pcm_uframes_t)pcm->period ?
+		pcm->buffer - outstanding : pcm->period);
 }
 
 snd_pcm_sframes_t
@@ -253,6 +280,8 @@ snd_pcm_writei(snd_pcm_t *pcm, const void *buffer,
 		return (snd_pcm_sframes_t)error;
 	}
 	pcm->state = SND_PCM_STATE_RUNNING;
+	if (!pcm->clock_usec)
+		pcm->clock_usec = monotonic_usec();
 	return (snd_pcm_sframes_t)frames;
 }
 
@@ -262,6 +291,7 @@ snd_pcm_delay(snd_pcm_t *pcm, snd_pcm_sframes_t *delay)
 	int64_t outstanding;
 
 	drain_acks(pcm);
+	advance_clock(pcm);
 	outstanding = pcm->accepted - pcm->acknowledged;
 	*delay = outstanding > 0 ? (snd_pcm_sframes_t)outstanding : 0;
 	return 0;
