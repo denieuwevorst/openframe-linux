@@ -340,8 +340,9 @@ shim_stream_poll_error(pa_stream *s)
 }
 
 /*
- * Underflow, as a Pulse server reports it: once per dry spell, after
- * ALSA has played out what it held when the ring ran dry.
+ * A dry guest ring is a source gap, not proof of an ALSA underflow. The host
+ * aplay process can still have PCM buffered, and Soloist can refill after a
+ * transient CDN delay. Keep the Pulse stream ready through that gap.
  *
  * Each wait is what the PCM says it still holds, plus a margin; zero is
  * the PCM saying it is empty and gets the margin alone; a PCM that will
@@ -351,8 +352,8 @@ shim_stream_poll_error(pa_stream *s)
  * consumes, up by a frame or two when a hardware pointer estimate steps
  * back; the new figure is waited out and the look repeated. One whose
  * delay is exactly where it was is a software plugin with a stuck figure,
- * and it is dry. A cap of twice the configured buffer ends any spell. Re-armed by the next write that
- * queues data, and by flush. Never without a PCM.
+ * and it is dry. A cap of twice the configured buffer ends any check. The
+ * next write rearms output and flush clears the gap state. Never without PCM.
  */
 static unsigned
 stream_delay_ms(pa_stream *s, snd_pcm_sframes_t delay)
@@ -414,10 +415,9 @@ underflow_check(pa_mainloop_api *a, pa_time_event *e, const struct timeval *tv,
         return;
     }
     s->underflow_sent = 1;
-    shim_log("underflow after %ld ms, pcm %s delay=%ld\n", stream_dry_elapsed_ms(s),
+    shim_log("source gap after %ld ms, pcm %s delay=%ld; keeping stream ready\n",
+             stream_dry_elapsed_ms(s),
              snd_pcm_state_name(snd_pcm_state(s->pcm)), (long)delay);
-    if (s->underflow_cb)
-        s->underflow_cb(s, s->underflow_cb_userdata);
 }
 
 static void
