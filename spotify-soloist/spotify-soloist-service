@@ -57,6 +57,9 @@ fi
 
 mkdir -p "$STATE/bin" "$STATE/staging" "$STATE/data" "$STATE/cache"
 chmod 0700 "$STATE/bin" "$STATE/staging" "$STATE/data" "$STATE/cache"
+rm -rf -- "$STATE/cache"
+mkdir -p "$STATE/cache"
+chmod 0700 "$STATE/cache"
 mkdir -p "$RUNTIME"
 chmod 0700 "$RUNTIME"
 rm -f "$LOGIN_STATE"
@@ -96,7 +99,8 @@ track_output() {
 				(umask 077; printf '%s\n' "$user" > "$tmp") &&
 					mv -f "$tmp" "$LOGIN_STATE"
 				;;
-			*"login failed:"*|*"logged out"*|*"LOGGED_OUT"*)
+			*"login failed:"*|*"logged out"*|\
+			*"SpeakerAuth: Login state changed: LOGGED_IN -> LOGGED_OUT"*)
 				rm -f "$LOGIN_STATE"
 				;;
 		esac
@@ -114,6 +118,7 @@ run_soloist() {
 		--device-name "$DEVICE_NAME" \
 		--data-dir "$STATE/data" \
 		--cache-dir "$STATE/cache" \
+		--cache-size 100 \
 		--ws 127.0.0.1:9878 > "$OUTPUT_FIFO" 2>&1 &
 	CHILD=$!
 	wait "$CHILD"

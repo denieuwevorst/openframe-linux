@@ -516,6 +516,9 @@ guard_request(struct request_state *state)
 	if (active_state != LOGIN_NONE && same_user(active_user, user) &&
 	    (active_state == LOGIN_ACCEPTED || now <= pending_until_ms)) {
 		state->suppressed = 1;
+		if (diagnostics_enabled())
+			fprintf(stderr,
+				"soloist-credential: duplicate addUser suppressed\n");
 		send_zeroconf_ok(state->fd);
 		return 1;
 	}

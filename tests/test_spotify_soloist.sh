@@ -778,6 +778,8 @@ grep -qi 'exited 10' "$work/expired.out" ||
 state=$work/state
 mkdir -p "$state/bin"
 armelf "$state/bin/soloist"
+mkdir -p "$state/cache/old"
+: > "$state/cache/old/file"
 printf 'Kitchen Frame\n' > "$work/player-name"
 cat > "$work/soloist-acquire-mock" <<'ACQUIRE'
 #!/bin/sh
@@ -802,6 +804,9 @@ while [ "$i" -lt 100 ] && [ ! -s "$OF_SOLOIST_LOGIN_STATE" ]; do
 done
 [ -s "$OF_SOLOIST_LOGIN_STATE" ] &&
 	cp "$OF_SOLOIST_LOGIN_STATE" "$OF_SOLOIST_LOGIN_SEEN"
+echo 'SpeakerAuth: Login state changed: LOGGED_OUT -> LOGGING_IN'
+sleep 0.05
+[ -s "$OF_SOLOIST_LOGIN_STATE" ] || exit 42
 echo 'logged out'
 i=0
 while [ "$i" -lt 100 ] && [ -e "$OF_SOLOIST_LOGIN_STATE" ]; do
@@ -851,6 +856,11 @@ grep -qx 'Kitchen Frame' "$work/start.args" ||
 	bad "service did not pass the OpenFrame name"
 grep -qx -- '--verbose' "$work/start.args" ||
 	bad "service did not pass the supported verbose option"
+grep -qx -- '--cache-size' "$work/start.args" &&
+	grep -qx '100' "$work/start.args" ||
+	bad "service did not cap the Soloist disk cache"
+[ ! -e "$state/cache/old/file" ] ||
+	bad "service did not clear the previous Soloist disk cache"
 ! grep -q 'private-test-key' "$work/service.log" || bad "API key appeared in service logs"
 ! grep -q 'soloist-api-key-value' "$work/start.args" ||
 	bad "credential contents appeared in service arguments"
