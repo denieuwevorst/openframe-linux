@@ -377,7 +377,7 @@ main(void)
 {
 	static const char ok[] =
 		"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-		"Content-Length: 82\r\nConnection: close\r\n\r\n"
+		"Content-Length: 78\r\nConnection: close\r\n\r\n"
 		"{\"status\":101,\"statusString\":\"OK\",\"spotifyError\":0,"
 		"\"responseSource\":\"Soloist\"}";
 	int pair[2];
