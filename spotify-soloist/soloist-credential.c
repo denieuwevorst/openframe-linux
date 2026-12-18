@@ -63,8 +63,6 @@ static enum login_state active_state;
 static long long pending_until_ms;
 static int runtime_state_seen;
 static int hook_lock;
-static char accepted_add_user_response[MAX_RESPONSE + 1];
-static size_t accepted_add_user_response_length;
 
 static void
 fail(const char *message)
@@ -496,10 +494,6 @@ send_zeroconf_ok(int fd)
 
 	if (!real_send || length <= 0 || (size_t)length >= sizeof(response))
 		return -1;
-	if (accepted_add_user_response_length) {
-		length = (int)accepted_add_user_response_length;
-		memcpy(response, accepted_add_user_response, (size_t)length);
-	}
 	while (sent < (size_t)length) {
 		ssize_t n = real_send(fd, response + sent,
 			(size_t)length - sent, MSG_NOSIGNAL);
@@ -558,8 +552,8 @@ guard_request(struct request_state *state)
 	state->response_used = 0;
 	state->response[0] = '\0';
 	now = now_ms();
-	if (active_state != LOGIN_NONE && same_user(active_user, user) &&
-	    (active_state == LOGIN_ACCEPTED || now <= pending_until_ms)) {
+	if (active_state == LOGIN_PENDING && same_user(active_user, user) &&
+	    now <= pending_until_ms) {
 		state->suppressed = 1;
 		if (diagnostics_enabled())
 			fprintf(stderr,
@@ -636,13 +630,6 @@ guard_response(int fd, const void *buffer, size_t length)
 		if (same_user(active_user, state->user)) {
 			active_state = LOGIN_ACCEPTED;
 			pending_until_ms = 0;
-			if (response_complete(state->response,
-			    state->response_used)) {
-				accepted_add_user_response_length =
-					state->response_used;
-				memcpy(accepted_add_user_response, state->response,
-					state->response_used);
-			}
 		}
 	} else if (strstr(state->response, "\"status\"") &&
 	    strstr(state->response, "spotifyError")) {

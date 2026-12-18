@@ -381,6 +381,7 @@ main(void)
 		"{\"status\":101,\"statusString\":\"OK\",\"spotifyError\":0,"
 		"\"responseSource\":\"Soloist\"}";
 	int pair[2];
+	int pending_pair[2];
 	char request[2048];
 	char received[4096];
 	ssize_t n;
@@ -395,6 +396,19 @@ main(void)
 		"first request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
 	failed |= check(n == length, "first addUser did not pass through");
+	failed |= check(socketpair(AF_UNIX, SOCK_STREAM, 0, pending_pair) == 0,
+		"pending duplicate socket setup failed");
+	length = make_request(request, sizeof(request), "dvpaassen");
+	failed |= check(send_all(pending_pair[0], request, (size_t)length) == 0,
+		"pending duplicate request send failed");
+	n = recv(pending_pair[1], received, sizeof(received), 0);
+	failed |= check(n == 0, "pending same-user addUser reached the server");
+	n = recv(pending_pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"pending duplicate did not receive status 101");
+	close(pending_pair[0]);
+	close(pending_pair[1]);
 	failed |= check(send_all(pair[1], ok, sizeof(ok) - 1) == 0,
 		"success response send failed");
 	n = recv(pair[0], received, sizeof(received), 0);
@@ -402,15 +416,10 @@ main(void)
 
 	length = make_request(request, sizeof(request), "dvpaassen");
 	failed |= check(send_all(pair[0], request, (size_t)length) == 0,
-		"duplicate request send failed");
+		"accepted duplicate request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == 0, "same-user addUser reached the server");
-	n = recv(pair[0], received, sizeof(received), 0);
-	failed |= check(n > 0 &&
-		memmem(received, (size_t)n, "\"status\":101", 12) &&
-		memmem(received, (size_t)n, "\"responseSource\":\"Soloist\"", 26) &&
-		!memmem(received, (size_t)n, "secret-blob", 11),
-		"duplicate did not replay the credential-free Soloist status 101");
+	failed |= check(n == length,
+		"accepted same-user addUser did not return to Soloist");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -422,12 +431,8 @@ main(void)
 	failed |= check(send_all(pair[0], request, (size_t)length) == 0,
 		"minimal duplicate request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == 0,
-		"same-user addUser with current fields reached the server");
-	n = recv(pair[0], received, sizeof(received), 0);
-	failed |= check(n > 0 &&
-		memmem(received, (size_t)n, "\"status\":101", 12),
-		"minimal duplicate did not receive status 101");
+	failed |= check(n == length,
+		"accepted minimal addUser did not return to Soloist");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -438,11 +443,8 @@ main(void)
 		sizeof("GET /zc?action=addUser&userName=dvpaassen HTTP/1.1\r\n\r\n") - 1)
 		== 0, "query duplicate request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == 0, "query same-user addUser reached the server");
-	n = recv(pair[0], received, sizeof(received), 0);
-	failed |= check(n > 0 &&
-		memmem(received, (size_t)n, "\"status\":101", 12),
-		"query duplicate did not receive status 101");
+	failed |= check(n > 0,
+		"accepted query addUser did not return to Soloist");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -455,11 +457,8 @@ main(void)
 	failed |= check(send_all(pair[0], request + 31, (size_t)length - 31) == 0,
 		"partial duplicate suffix send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == 0, "completed duplicate partial request reached server");
-	n = recv(pair[0], received, sizeof(received), 0);
-	failed |= check(n > 0 &&
-		memmem(received, (size_t)n, "\"status\":101", 12),
-		"partial duplicate did not receive status 101");
+	failed |= check(n == (ssize_t)length - 31,
+		"accepted partial addUser did not return completely to Soloist");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -655,11 +654,8 @@ main(void)
 	failed |= check(send_all(pair[0], request, (size_t)length) == 0,
 		"persistent duplicate send failed");
 	n = read(pair[1], received, sizeof(received));
-	failed |= check(n == 0, "persistent same-user request reached Soloist");
-	n = recv(pair[0], received, sizeof(received), 0);
-	failed |= check(n > 0 &&
-		memmem(received, (size_t)n, "\"status\":101", 12),
-		"persistent duplicate did not receive status 101");
+	failed |= check(n == length,
+		"persisted accepted user request did not reach Soloist");
 	close(pair[0]);
 	close(pair[1]);
 
