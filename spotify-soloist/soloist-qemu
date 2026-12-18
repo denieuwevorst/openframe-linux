@@ -16,11 +16,17 @@ HOST_ARCH=${OF_SOLOIST_HOST_ARCH:-}
 CREDENTIAL=${OF_SOLOIST_CREDENTIAL:-}
 LOGIN_STATE=${OF_SOLOIST_LOGIN_STATE:-}
 AUDIO_SOCKET=${OF_SOLOIST_AUDIO_SOCKET:-}
+CPU_MODEL=${OF_SOLOIST_QEMU_CPU:-}
 
 fail() {
 	echo "openframe-spotify-soloist: $*" >&2
 	exit 1
 }
+
+case "$CPU_MODEL" in
+	""|any|max|cortex-a15|cortex-a53|cortex-a72) ;;
+	*) fail "unsupported QEMU guest CPU model: $CPU_MODEL" ;;
+esac
 
 elf_is_arm32() {
 	[ -f "$1" ] || return 1
@@ -66,6 +72,13 @@ export APULSE_PLAYBACK_DEVICE
 
 # A version probe does not need a key. Keep this path non-interactive.
 if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+	if [ -n "$CPU_MODEL" ]; then
+		exec "$QEMU" -L "$SYSROOT" -cpu "$CPU_MODEL" \
+			-E "LD_PRELOAD=$SHIM" \
+			-E "LD_LIBRARY_PATH=$SHIM_DIR:$ARCHLIB" \
+			"$LOADER" --library-path "$ARCHLIB" \
+			"$SOLOIST" --version
+	fi
 	exec "$QEMU" -L "$SYSROOT" \
 		-E "LD_PRELOAD=$SHIM" \
 		-E "LD_LIBRARY_PATH=$SHIM_DIR:$ARCHLIB" \
@@ -88,6 +101,16 @@ case "$AUDIO_SOCKET" in
 	*) fail "invalid runtime audio-socket path" ;;
 esac
 
+if [ -n "$CPU_MODEL" ]; then
+	exec "$QEMU" -L "$SYSROOT" -cpu "$CPU_MODEL" \
+		-E "LD_PRELOAD=$CREDENTIAL_SHIM:$SHIM" \
+		-E "LD_LIBRARY_PATH=$SHIM_DIR:$ARCHLIB" \
+		-E "OF_SOLOIST_CREDENTIAL=$HOST_CREDENTIAL" \
+		-E "OF_SOLOIST_LOGIN_STATE=$HOST_LOGIN_STATE" \
+		-E "OF_SOLOIST_AUDIO_SOCKET=$HOST_AUDIO_SOCKET" \
+		"$LOADER" --library-path "$ARCHLIB" \
+		"$SOLOIST" "$@"
+fi
 exec "$QEMU" -L "$SYSROOT" \
 	-E "LD_PRELOAD=$CREDENTIAL_SHIM:$SHIM" \
 	-E "LD_LIBRARY_PATH=$SHIM_DIR:$ARCHLIB" \

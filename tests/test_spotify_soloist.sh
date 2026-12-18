@@ -125,6 +125,7 @@ QEMU
 chmod 0755 "$work/qemu"
 OF_SOLOIST_HOST_ARCH=i386 \
 	OF_SOLOIST_QEMU_BIN="$work/qemu" \
+	OF_SOLOIST_QEMU_CPU=max \
 	OF_SOLOIST_SYSROOT="$runtime" \
 	OF_SOLOIST_SHIM="$work/libpulse.so.0" \
 	OF_SOLOIST_CREDENTIAL_SHIM="$work/libsoloist-credential.so.0" \
@@ -145,6 +146,8 @@ grep -qx 'API_KEY=unset' "$work/qemu.env" &&
 	grep -qx 'APULSE_PLAYBACK_DEVICE=default' "$work/qemu.env" ||
 	bad "wrapper environment did not isolate the guest loader and select ALSA default"
 grep -qx -- '-L' "$work/qemu.args" &&
+	grep -qx -- '-cpu' "$work/qemu.args" &&
+	grep -qx 'max' "$work/qemu.args" &&
 	grep -qx "$runtime" "$work/qemu.args" &&
 grep -qx "$loader" "$work/qemu.args" &&
 	grep -qx -- '-E' "$work/qemu.args" &&
@@ -214,6 +217,25 @@ arm-linux-gnueabihf-gcc -Os -Wall -Wextra -Werror \
 	-o "$work/guest-argv" "$work/guest-argv.c"
 printf 'guest-only-credential\n' > "$work/guest-credential"
 chmod 0600 "$work/guest-credential"
+cat > "$work/guest-hwcap.c" <<'HWCAP'
+#include <sys/auxv.h>
+
+#ifndef AT_HWCAP2
+#define AT_HWCAP2 26
+#endif
+
+int
+main(void)
+{
+	unsigned long hwcap2 = getauxval(AT_HWCAP2);
+
+	return (hwcap2 & 0x0fUL) == 0x0fUL ? 0 : 1;
+}
+HWCAP
+arm-linux-gnueabihf-gcc -Os -Wall -Wextra -Werror \
+	-o "$work/guest-hwcap" "$work/guest-hwcap.c"
+qemu-arm -cpu max -L /usr/arm-linux-gnueabihf "$work/guest-hwcap" ||
+	bad "QEMU max CPU does not expose ARM32 AES, PMULL, SHA1 and SHA2"
 qemu-arm -L /usr/arm-linux-gnueabihf \
 	-E "LD_PRELOAD=$work/credential-real.so" \
 	-E "OF_SOLOIST_CREDENTIAL=$work/guest-credential" \
@@ -1071,6 +1093,9 @@ grep -q '^LoadCredential=soloist-api-key:/etc/openframe-spotify-soloist/api-key$
 grep -q '^Environment=OF_SOLOIST_CREDENTIAL=%d/soloist-api-key$' \
 	"$work/extracted/usr/lib/systemd/system/openframe-spotify-soloist.service" ||
 	bad "service does not expose only the credential path"
+grep -q '^Nice=-10$' \
+	"$work/extracted/usr/lib/systemd/system/openframe-spotify-soloist.service" ||
+	bad "service does not prioritize QEMU and the host audio helper"
 grep -q '^EnvironmentFile=-/etc/openframe-spotify-soloist/service.env$' \
 	"$work/extracted/usr/lib/systemd/system/openframe-spotify-soloist.service" ||
 	bad "service does not read the protected verbose setting"
