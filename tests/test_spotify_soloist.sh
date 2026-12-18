@@ -431,8 +431,12 @@ main(void)
 	failed |= check(send_all(pair[0], request, (size_t)length) == 0,
 		"minimal duplicate request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == length,
-		"accepted minimal addUser did not return to Soloist");
+	failed |= check(n == 0,
+		"overlapping minimal addUser reached Soloist while login was pending");
+	n = recv(pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"overlapping minimal addUser did not receive status 101");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -443,8 +447,12 @@ main(void)
 		sizeof("GET /zc?action=addUser&userName=dvpaassen HTTP/1.1\r\n\r\n") - 1)
 		== 0, "query duplicate request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n > 0,
-		"accepted query addUser did not return to Soloist");
+	failed |= check(n == 0,
+		"overlapping query addUser reached Soloist while login was pending");
+	n = recv(pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"overlapping query addUser did not receive status 101");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -457,8 +465,12 @@ main(void)
 	failed |= check(send_all(pair[0], request + 31, (size_t)length - 31) == 0,
 		"partial duplicate suffix send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == (ssize_t)length - 31,
-		"accepted partial addUser did not return completely to Soloist");
+	failed |= check(n == 0,
+		"overlapping partial addUser reached Soloist");
+	n = recv(pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"overlapping partial addUser did not receive status 101");
 
 	close(pair[0]);
 	close(pair[1]);
