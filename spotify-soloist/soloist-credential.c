@@ -507,36 +507,36 @@ send_zeroconf_ok(int fd)
 			return -1;
 		sent += (size_t)n;
 	}
+	return 0;
+}
 
-	static int
-	response_complete(const char *response, size_t length)
-	{
-		const char *headers_end = memmem(response, length, "\r\n\r\n", 4);
-		const char *line;
-		char *end;
-		long body_length;
+static int
+response_complete(const char *response, size_t length)
+{
+	const char *headers_end = memmem(response, length, "\r\n\r\n", 4);
+	const char *line;
+	char *end;
+	long body_length;
 
-		if (!headers_end)
-			return 0;
-		line = response;
-		while (line < headers_end) {
-			const char *line_end = memmem(line,
-				(size_t)(headers_end + 2 - line), "\r\n", 2);
-
-			if (!line_end)
-				return 0;
-			if ((size_t)(line_end - line) >= 15 &&
-			    strncasecmp(line, "Content-Length:", 15) == 0) {
-				body_length = strtol(line + 15, &end, 10);
-				while (end < line_end && (*end == ' ' || *end == '\t'))
-					end++;
-				return body_length >= 0 && end == line_end &&
-					(size_t)(headers_end + 4 - response) +
-					(size_t)body_length == length;
-			}
-			line = line_end + 2;
-		}
+	if (!headers_end)
 		return 0;
+	line = response;
+	while (line < headers_end) {
+		const char *line_end = memmem(line,
+			(size_t)(headers_end + 2 - line), "\r\n", 2);
+
+		if (!line_end)
+			return 0;
+		if ((size_t)(line_end - line) >= 15 &&
+		    strncasecmp(line, "Content-Length:", 15) == 0) {
+			body_length = strtol(line + 15, &end, 10);
+			while (end < line_end && (*end == ' ' || *end == '\t'))
+				end++;
+			return body_length >= 0 && end == line_end &&
+				(size_t)(headers_end + 4 - response) +
+				(size_t)body_length == length;
+		}
+		line = line_end + 2;
 	}
 	return 0;
 }
