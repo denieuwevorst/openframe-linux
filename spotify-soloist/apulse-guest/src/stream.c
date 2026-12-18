@@ -436,9 +436,9 @@ stream_arm_underflow(pa_stream *s)
         s->dry_last_delay = -1;
         s->dry_wait_ms = (unsigned)(s->configured_sink_usec / 1000) + SHIM_UNDERFLOW_MARGIN_MS;
     }
-    shim_log("ring dry, pcm %s delay=%ld wait=%ums\n",
-             snd_pcm_state_name(snd_pcm_state(s->pcm)), (long)delay,
-             s->dry_wait_ms);
+    if (delay <= 0)
+        shim_log("ring dry with no host delay, pcm %s\n",
+                 snd_pcm_state_name(snd_pcm_state(s->pcm)));
     s->underflow_ev = shim_after_ms(s->c->api, s->dry_wait_ms, underflow_check, s);
 }
 
