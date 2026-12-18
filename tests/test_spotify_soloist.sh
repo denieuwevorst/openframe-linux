@@ -408,8 +408,9 @@ main(void)
 	n = recv(pair[0], received, sizeof(received), 0);
 	failed |= check(n > 0 &&
 		memmem(received, (size_t)n, "\"status\":101", 12) &&
+		memmem(received, (size_t)n, "\"responseSource\":\"Soloist\"", 26) &&
 		!memmem(received, (size_t)n, "secret-blob", 11),
-		"duplicate did not receive a credential-free status 101");
+		"duplicate did not replay the credential-free Soloist status 101");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -427,6 +428,21 @@ main(void)
 	failed |= check(n > 0 &&
 		memmem(received, (size_t)n, "\"status\":101", 12),
 		"minimal duplicate did not receive status 101");
+
+	close(pair[0]);
+	close(pair[1]);
+	failed |= check(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0,
+		"query duplicate socket setup failed");
+	failed |= check(send_all(pair[0],
+		"GET /zc?action=addUser&userName=dvpaassen HTTP/1.1\r\n\r\n",
+		sizeof("GET /zc?action=addUser&userName=dvpaassen HTTP/1.1\r\n\r\n") - 1)
+		== 0, "query duplicate request send failed");
+	n = recv(pair[1], received, sizeof(received), 0);
+	failed |= check(n == 0, "query same-user addUser reached the server");
+	n = recv(pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"query duplicate did not receive status 101");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -577,13 +593,20 @@ get_info(int mode)
 		n = write(pair[1], response, (size_t)length);
 	else if (mode == 1)
 		n = writev(pair[1], vectors, 2);
-	else {
+	else if (mode == 2) {
 		struct iovec output = { response, (size_t)length };
 		struct msghdr outgoing = { 0 };
 
 		outgoing.msg_iov = &output;
 		outgoing.msg_iovlen = 1;
 		n = sendmsg(pair[1], &outgoing, 0);
+	} else {
+		const size_t split = strlen("HTTP/1.1 200 OK\r\n");
+
+		n = write(pair[1], response, split);
+		failed |= check(n == (ssize_t)split,
+			"split getInfo header was not accepted");
+		n = write(pair[1], response + split, (size_t)length - split);
 	}
 	failed |= check(n > 0, "getInfo response write failed");
 	n = recv(pair[0], received, sizeof(received), 0);
@@ -643,6 +666,7 @@ main(void)
 	failed |= get_info(0);
 	failed |= get_info(1);
 	failed |= get_info(2);
+	failed |= get_info(3);
 
 	failed |= check(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0,
 		"reset socket setup failed");

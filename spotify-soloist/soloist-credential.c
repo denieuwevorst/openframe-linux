@@ -63,6 +63,8 @@ static enum login_state active_state;
 static long long pending_until_ms;
 static int runtime_state_seen;
 static int hook_lock;
+static char accepted_add_user_response[MAX_RESPONSE + 1];
+static size_t accepted_add_user_response_length;
 
 static void
 fail(const char *message)
@@ -462,8 +464,14 @@ request_user(struct request_state *state, char *user, int reset_user)
 	}
 	if (action_len < 0 || strcmp(action, "addUser") != 0)
 		return 0;
-	if (form_field(body, body_len, "userName", user, MAX_USER) <= 0)
+	if (form_field(body, body_len, "userName", user, MAX_USER) <= 0 &&
+	    (!query ||
+	     form_field(query + 1, query_len, "userName", user, MAX_USER) <= 0)) {
+		if (diagnostics_enabled())
+			fprintf(stderr,
+				"soloist-credential: addUser guard userName unavailable\n");
 		return 0;
+	}
 	(void)query_has_action;
 	return 1;
 }
@@ -488,12 +496,47 @@ send_zeroconf_ok(int fd)
 
 	if (!real_send || length <= 0 || (size_t)length >= sizeof(response))
 		return -1;
+	if (accepted_add_user_response_length) {
+		length = (int)accepted_add_user_response_length;
+		memcpy(response, accepted_add_user_response, (size_t)length);
+	}
 	while (sent < (size_t)length) {
 		ssize_t n = real_send(fd, response + sent,
 			(size_t)length - sent, MSG_NOSIGNAL);
 		if (n <= 0)
 			return -1;
 		sent += (size_t)n;
+	}
+
+	static int
+	response_complete(const char *response, size_t length)
+	{
+		const char *headers_end = memmem(response, length, "\r\n\r\n", 4);
+		const char *line;
+		char *end;
+		long body_length;
+
+		if (!headers_end)
+			return 0;
+		line = response;
+		while (line < headers_end) {
+			const char *line_end = memmem(line,
+				(size_t)(headers_end + 2 - line), "\r\n", 2);
+
+			if (!line_end)
+				return 0;
+			if ((size_t)(line_end - line) >= 15 &&
+			    strncasecmp(line, "Content-Length:", 15) == 0) {
+				body_length = strtol(line + 15, &end, 10);
+				while (end < line_end && (*end == ' ' || *end == '\t'))
+					end++;
+				return body_length >= 0 && end == line_end &&
+					(size_t)(headers_end + 4 - response) +
+					(size_t)body_length == length;
+			}
+			line = line_end + 2;
+		}
+		return 0;
 	}
 	return 0;
 }
@@ -506,6 +549,8 @@ guard_request(struct request_state *state)
 
 	load_runtime_login_state();
 	state->get_info = request_get_info(state);
+	if (state->get_info)
+		state->response_used = 0;
 	if (!request_user(state, user, 0))
 		return 0;
 	strncpy(state->user, user, sizeof(state->user) - 1);
@@ -522,6 +567,11 @@ guard_request(struct request_state *state)
 		send_zeroconf_ok(state->fd);
 		return 1;
 	}
+	if (diagnostics_enabled())
+		fprintf(stderr,
+			"soloist-credential: addUser not suppressed "
+			"(active-state=%d active-user=%d)\n",
+			active_state, active_user[0] != '\0');
 	strncpy(active_user, user, sizeof(active_user) - 1);
 	active_user[sizeof(active_user) - 1] = '\0';
 	active_state = LOGIN_PENDING;
@@ -586,6 +636,13 @@ guard_response(int fd, const void *buffer, size_t length)
 		if (same_user(active_user, state->user)) {
 			active_state = LOGIN_ACCEPTED;
 			pending_until_ms = 0;
+			if (response_complete(state->response,
+			    state->response_used)) {
+				accepted_add_user_response_length =
+					state->response_used;
+				memcpy(accepted_add_user_response, state->response,
+					state->response_used);
+			}
 		}
 	} else if (strstr(state->response, "\"status\"") &&
 	    strstr(state->response, "spotifyError")) {
@@ -788,6 +845,61 @@ prepare_get_info_response(int fd, const char *buffer, size_t length,
 	return prepared;
 }
 
+static int
+collect_get_info_response(int fd, const char *buffer, size_t length,
+	char **prepared, size_t *prepared_length)
+{
+	struct request_state *state;
+	char *complete;
+	char *replacement;
+	int result = 0;
+
+	*prepared = NULL;
+	*prepared_length = 0;
+	lock_hooks();
+	state = state_find(fd);
+	if (!state || !state->get_info) {
+		unlock_hooks();
+		return 0;
+	}
+	if (length > MAX_RESPONSE - state->response_used) {
+		state->response_used = 0;
+		state->get_info = 0;
+		unlock_hooks();
+		return 0;
+	}
+	memcpy(state->response + state->response_used, buffer, length);
+	state->response_used += length;
+	state->response[state->response_used] = '\0';
+	if (!response_complete(state->response, state->response_used)) {
+		unlock_hooks();
+		return 1;
+	}
+	complete = malloc(state->response_used);
+	if (!complete) {
+		unlock_hooks();
+		return 1;
+	}
+	memcpy(complete, state->response, state->response_used);
+	length = state->response_used;
+	state->response_used = 0;
+	unlock_hooks();
+
+	replacement = prepare_get_info_response(fd, complete, length,
+		prepared_length);
+	lock_hooks();
+	state = state_find(fd);
+	if (state)
+		state->get_info = 0;
+	unlock_hooks();
+	*prepared = replacement ? replacement : complete;
+	result = 2;
+	if (replacement) {
+		free(complete);
+	}
+	return result;
+}
+
 ssize_t
 recv(int fd, void *buffer, size_t length, int flags)
 {
@@ -909,11 +1021,25 @@ send(int fd, const void *buffer, size_t length, int flags)
 	char *prepared;
 	size_t prepared_length;
 	ssize_t sent;
+	char *collected;
+	size_t collected_length;
+	int collection;
 
 	if (!real_send)
 		return -1;
 	if (fd_suppressed(fd))
 		return (ssize_t)length;
+	collection = collect_get_info_response(fd, buffer, length,
+		&collected, &collected_length);
+	if (collection) {
+		if (collection == 1)
+			return (ssize_t)length;
+		sent = real_send(fd, collected, collected_length, flags);
+		if (sent == (ssize_t)collected_length)
+			sent = (ssize_t)length;
+		free(collected);
+		return sent;
+	}
 	prepared = prepare_get_info_response(fd, buffer, length,
 		&prepared_length);
 	sent = real_send(fd, prepared ? prepared : buffer,
@@ -934,11 +1060,26 @@ sendto(int fd, const void *buffer, size_t length, int flags,
 	char *prepared;
 	size_t prepared_length;
 	ssize_t sent;
+	char *collected;
+	size_t collected_length;
+	int collection;
 
 	if (!real_sendto)
 		return -1;
 	if (fd_suppressed(fd))
 		return (ssize_t)length;
+	collection = collect_get_info_response(fd, buffer, length,
+		&collected, &collected_length);
+	if (collection) {
+		if (collection == 1)
+			return (ssize_t)length;
+		sent = real_sendto(fd, collected, collected_length, flags,
+			address, address_len);
+		if (sent == (ssize_t)collected_length)
+			sent = (ssize_t)length;
+		free(collected);
+		return sent;
+	}
 	prepared = prepare_get_info_response(fd, buffer, length,
 		&prepared_length);
 	sent = real_sendto(fd, prepared ? prepared : buffer,
@@ -958,11 +1099,25 @@ write(int fd, const void *buffer, size_t length)
 	char *prepared;
 	size_t prepared_length;
 	ssize_t sent;
+	char *collected;
+	size_t collected_length;
+	int collection;
 
 	if (!real_write)
 		return -1;
 	if (fd_suppressed(fd))
 		return (ssize_t)length;
+	collection = collect_get_info_response(fd, buffer, length,
+		&collected, &collected_length);
+	if (collection) {
+		if (collection == 1)
+			return (ssize_t)length;
+		sent = real_write(fd, collected, collected_length);
+		if (sent == (ssize_t)collected_length)
+			sent = (ssize_t)length;
+		free(collected);
+		return sent;
+	}
 	prepared = prepare_get_info_response(fd, buffer, length,
 		&prepared_length);
 	sent = real_write(fd, prepared ? prepared : buffer,
@@ -1009,10 +1164,29 @@ writev(int fd, const struct iovec *vectors, int count)
 	size_t length;
 	size_t prepared_length;
 	ssize_t sent;
+	char *collected;
+	size_t collected_length;
+	int collection;
 
 	if (!real_writev)
 		return -1;
 	flat = flatten_iov(vectors, count, &length);
+	collection = collect_get_info_response(fd, flat, length,
+		&collected, &collected_length);
+	if (collection) {
+		if (collection == 1) {
+			free(flat);
+			return (ssize_t)length;
+		}
+		write_fn real_write = (write_fn)dlsym(RTLD_NEXT, "write");
+
+		sent = real_write ? real_write(fd, collected, collected_length) : -1;
+		if (sent == (ssize_t)collected_length)
+			sent = (ssize_t)length;
+		free(collected);
+		free(flat);
+		return sent;
+	}
 	prepared = flat ? prepare_get_info_response(fd, flat, length,
 		&prepared_length) : NULL;
 	if (prepared) {
@@ -1042,10 +1216,32 @@ sendmsg(int fd, const struct msghdr *message, int flags)
 	size_t length;
 	size_t prepared_length;
 	ssize_t sent;
+	char *collected;
+	size_t collected_length;
+	int collection;
 
 	if (!real_sendmsg)
 		return -1;
 	flat = flatten_iov(message->msg_iov, (int)message->msg_iovlen, &length);
+	collection = flat ? collect_get_info_response(fd, flat, length,
+		&collected, &collected_length) : 0;
+	if (collection) {
+		if (collection == 1) {
+			free(flat);
+			return (ssize_t)length;
+		}
+		struct iovec vector = { collected, collected_length };
+		struct msghdr replacement = *message;
+
+		replacement.msg_iov = &vector;
+		replacement.msg_iovlen = 1;
+		sent = real_sendmsg(fd, &replacement, flags);
+		if (sent == (ssize_t)collected_length)
+			sent = (ssize_t)length;
+		free(collected);
+		free(flat);
+		return sent;
+	}
 	prepared = flat ? prepare_get_info_response(fd, flat, length,
 		&prepared_length) : NULL;
 	if (prepared) {
