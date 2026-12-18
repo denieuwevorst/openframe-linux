@@ -462,10 +462,7 @@ request_user(struct request_state *state, char *user, int reset_user)
 	}
 	if (action_len < 0 || strcmp(action, "addUser") != 0)
 		return 0;
-	if (form_field(body, body_len, "userName", user, MAX_USER) <= 0 ||
-	    form_field(body, body_len, "blob", NULL, 0) < 0 ||
-	    form_field(body, body_len, "clientKey", NULL, 0) < 0 ||
-	    form_field(body, body_len, "tokenType", NULL, 0) < 0)
+	if (form_field(body, body_len, "userName", user, MAX_USER) <= 0)
 		return 0;
 	(void)query_has_action;
 	return 1;

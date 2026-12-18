@@ -414,6 +414,23 @@ main(void)
 	close(pair[0]);
 	close(pair[1]);
 	failed |= check(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0,
+		"minimal duplicate socket setup failed");
+	length = snprintf(request, sizeof(request),
+		"POST /zc HTTP/1.1\r\nContent-Length: 33\r\n\r\n"
+		"action=addUser&userName=dvpaassen");
+	failed |= check(send_all(pair[0], request, (size_t)length) == 0,
+		"minimal duplicate request send failed");
+	n = recv(pair[1], received, sizeof(received), 0);
+	failed |= check(n == 0,
+		"same-user addUser with current fields reached the server");
+	n = recv(pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"minimal duplicate did not receive status 101");
+
+	close(pair[0]);
+	close(pair[1]);
+	failed |= check(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0,
 		"partial duplicate socket setup failed");
 	failed |= check(send_all(pair[0], request, 31) == 0,
 		"partial duplicate prefix send failed");
