@@ -173,8 +173,11 @@ sink_input_run(pa_operation *op)
     pa_sink_input_info info;
     pa_stream *s = shim_context_find_stream(op->c, op->idx);
 
+    if (!s && op->c->nstreams == 1)
+        s = op->c->streams[0];
+
     memset(&info, 0, sizeof(info));
-    info.index = op->idx;
+    info.index = s ? s->idx : op->idx;
     info.name = "soloist";
     info.owner_module = PA_INVALID_INDEX;
     info.client = PA_INVALID_INDEX;
@@ -228,9 +231,16 @@ set_volume_run(pa_operation *op)
     pa_stream *s = shim_context_find_stream(op->c, op->idx);
     unsigned i;
 
+    if (!s && op->c->nstreams == 1)
+        s = op->c->streams[0];
+
     if (s) {
         for (i = 0; i < op->volume.channels && i < PA_CHANNELS_MAX; i++)
             s->volume[i] = op->volume.values[i];
+        shim_log("set sink-input volume idx=%u channels=%u mapped=%u\n",
+                 op->idx, op->volume.channels, s->idx);
+    } else {
+        shim_log("set sink-input volume idx=%u ignored (no stream)\n", op->idx);
     }
     if (op->cb)
         ((pa_context_success_cb_t)op->cb)(op->c, 1, op->userdata);
