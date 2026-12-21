@@ -62,9 +62,15 @@ start_player(struct host_audio *audio)
 	char channels[16];
 	const char *format = aplay_format(audio->format);
 	const char *aplay = getenv("OF_SOLOIST_APLAY_BIN");
+	const char *buffer_time = getenv("OF_SOLOIST_APLAY_BUFFER_TIME");
+	const char *period_time = getenv("OF_SOLOIST_APLAY_PERIOD_TIME");
 
 	if (!aplay || !aplay[0])
 		aplay = "/usr/bin/aplay";
+	if (!buffer_time || !buffer_time[0])
+		buffer_time = "1000000";
+	if (!period_time || !period_time[0])
+		period_time = "250000";
 	if (!format || !audio->rate || !audio->channels)
 		return -EINVAL;
 	if (audio->player > 0)
@@ -86,6 +92,8 @@ start_player(struct host_audio *audio)
 		close(pipefd[0]);
 		close(pipefd[1]);
 		execl(aplay, "aplay", "-q", "-D", "default",
+			"--buffer-time", buffer_time,
+			"--period-time", period_time,
 			"-t", "raw", "-f", format, "-r", rate, "-c", channels,
 			"-", (char *)NULL);
 		_exit(127);

@@ -165,6 +165,12 @@ The service runs one Soloist/QEMU process plus the small native host audio
 helper, both with access to the `audio` group. It does not start PulseAudio,
 PipeWire, a sink router or ffmpeg.
 
+The host helper starts `aplay` with a conservative ALSA queue
+(`--buffer-time 1000000 --period-time 250000`) to absorb short guest/network
+timing gaps. Operators can override those values with
+`OF_SOLOIST_APLAY_BUFFER_TIME` and `OF_SOLOIST_APLAY_PERIOD_TIME` in
+`/etc/openframe-spotify-soloist/service.env`.
+
 ## Footprint
 
 The rebuilt Pulse shim remains small and the i386 audio helper uses the
