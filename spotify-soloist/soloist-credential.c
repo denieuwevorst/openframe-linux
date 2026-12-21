@@ -454,10 +454,10 @@ request_user(struct request_state *state, char *user, int reset_user)
 	}
 
 	if (action_len >= 0 && strcmp(action, "resetUsers") == 0) {
-		active_state = LOGIN_NONE;
-		active_user[0] = '\0';
-		pending_until_ms = 0;
-		clear_runtime_login_state();
+		if (diagnostics_enabled())
+			fprintf(stderr,
+				"soloist-credential: resetUsers passthrough "
+				"(state retained until runtime logout)\n");
 		return 0;
 	}
 	if (action_len < 0 || strcmp(action, "addUser") != 0)
