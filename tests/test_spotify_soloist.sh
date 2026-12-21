@@ -522,7 +522,12 @@ main(void)
 	failed |= check(send_all(pair[0], request, (size_t)length) == 0,
 		"post-reset request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
-	failed |= check(n == length, "resetUsers did not clear same-user guard");
+	failed |= check(n == 0,
+		"resetUsers bypassed pending same-user duplicate suppression");
+	n = recv(pair[0], received, sizeof(received), 0);
+	failed |= check(n > 0 &&
+		memmem(received, (size_t)n, "\"status\":101", 12),
+		"post-reset duplicate did not receive status 101");
 
 	close(pair[0]);
 	close(pair[1]);
@@ -704,8 +709,8 @@ main(void)
 		"reset request send failed");
 	n = recv(pair[1], received, sizeof(received), 0);
 	failed |= check(n > 0, "reset request did not pass through");
-	failed |= check(access(state_path, F_OK) != 0,
-		"reset did not clear runtime login state");
+	failed |= check(access(state_path, F_OK) == 0,
+		"resetUsers unexpectedly cleared runtime login state");
 	close(pair[0]);
 	close(pair[1]);
 	return failed ? 1 : 0;
