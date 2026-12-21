@@ -205,6 +205,14 @@ loading startup. A trusted
 official local archive can be checked and installed with
 `sudo of-spotify-soloist install-binary /path/to/archive`.
 
+The service uses a runtime cache path (`/run/openframe-spotify-soloist/cache`)
+by default, not persistent state storage. This avoids filling the root
+filesystem with transient media cache when free disk space is low. The old
+persistent cache tree under `/var/lib/openframe-spotify-soloist/cache` is
+cleared on startup. Cache size stays bounded by Soloist's own `--cache-size`
+limit (default 100 MB, configurable with `OF_SOLOIST_CACHE_SIZE_MB` in
+`service.env`).
+
 ## Startup audio quality
 
 The official Soloist binary has no bitrate, quality or lossless CLI option and

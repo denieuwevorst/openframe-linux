@@ -14,6 +14,8 @@ RUNTIME=${OF_SOLOIST_RUNTIME_DIR:-${RUNTIME_DIRECTORY:-/run/openframe-spotify-so
 LOGIN_STATE=${OF_SOLOIST_LOGIN_STATE:-$RUNTIME/login-state}
 AUDIO_SOCKET=${OF_SOLOIST_AUDIO_SOCKET:-$RUNTIME/audio.sock}
 PLAYER_NAME=${OF_SOLOIST_PLAYER_NAME:-/etc/openframe/player-name}
+CACHE_DIR=${OF_SOLOIST_CACHE_DIR:-$RUNTIME/cache}
+CACHE_SIZE_MB=${OF_SOLOIST_CACHE_SIZE_MB:-100}
 BIN=$STATE/bin/soloist
 REFRESH_MARKER=$STATE/expiry-refresh.sha256
 CHILD=""
@@ -31,6 +33,17 @@ case "${OF_SOLOIST_VERBOSE:-0}" in
 		exit 78
 		;;
 esac
+
+case "$CACHE_SIZE_MB" in
+	''|*[!0-9]*)
+		echo "openframe-spotify-soloist: OF_SOLOIST_CACHE_SIZE_MB must be a positive integer" >&2
+		exit 78
+		;;
+esac
+if [ "$CACHE_SIZE_MB" -lt 100 ]; then
+	echo "openframe-spotify-soloist: OF_SOLOIST_CACHE_SIZE_MB must be at least 100" >&2
+	exit 78
+fi
 
 cleanup() {
 	status=$?
@@ -55,13 +68,20 @@ if [ -r "$PLAYER_NAME" ]; then
 	[ -n "$DEVICE_NAME" ] || DEVICE_NAME=OpenFrame
 fi
 
-mkdir -p "$STATE/bin" "$STATE/staging" "$STATE/data" "$STATE/cache"
-chmod 0700 "$STATE/bin" "$STATE/staging" "$STATE/data" "$STATE/cache"
+mkdir -p "$STATE/bin" "$STATE/staging" "$STATE/data"
+chmod 0700 "$STATE/bin" "$STATE/staging" "$STATE/data"
 rm -rf -- "$STATE/cache"
-mkdir -p "$STATE/cache"
-chmod 0700 "$STATE/cache"
 mkdir -p "$RUNTIME"
 chmod 0700 "$RUNTIME"
+rm -rf -- "$CACHE_DIR"
+if ! mkdir -p "$CACHE_DIR"; then
+	echo "openframe-spotify-soloist: runtime cache path unavailable ($CACHE_DIR); falling back to state cache" >&2
+	CACHE_DIR=$STATE/cache
+	rm -rf -- "$CACHE_DIR"
+	mkdir -p "$CACHE_DIR" ||
+		{ echo "openframe-spotify-soloist: cannot create fallback cache path ($CACHE_DIR)" >&2; exit 75; }
+fi
+chmod 0700 "$CACHE_DIR"
 rm -f "$LOGIN_STATE"
 
 echo "openframe-spotify-soloist: ensuring the official ARM32 Soloist binary is installed"
@@ -117,8 +137,8 @@ run_soloist() {
 		"${EXTRA_ARGS[@]}" \
 		--device-name "$DEVICE_NAME" \
 		--data-dir "$STATE/data" \
-		--cache-dir "$STATE/cache" \
-		--cache-size 100 \
+		--cache-dir "$CACHE_DIR" \
+		--cache-size "$CACHE_SIZE_MB" \
 		--ws 127.0.0.1:9878 > "$OUTPUT_FIFO" 2>&1 &
 	CHILD=$!
 	wait "$CHILD"
