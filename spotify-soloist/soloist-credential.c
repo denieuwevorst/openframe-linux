@@ -318,16 +318,6 @@ load_runtime_login_state(void)
 	}
 }
 
-static void
-clear_runtime_login_state(void)
-{
-	const char *path = getenv("OF_SOLOIST_LOGIN_STATE");
-
-	if (path && path[0])
-		(void)unlink(path);
-	runtime_state_seen = 0;
-}
-
 static int
 parse_size(const char *request, const char *headers_end)
 {
