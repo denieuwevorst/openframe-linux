@@ -8,11 +8,12 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Soloist writes 8–32 KiB even when writable_size is smaller. The ring
- * must be larger than tlength or pa_stream_write drops the tail and
- * the track plays in shreds (fast + choppy). Default buffer_ms=500 is
- * exactly 0.5 s of FLOAT32, which was the old ring size. */
-#define SHIM_WRITE_SLACK 65536
+/* Soloist writes 8-32 KiB bursts even when writable_size is smaller.
+ * The ring must exceed tlength so pa_stream_write can absorb one burst
+ * without tail drops. Size the extra headroom in time, not bytes, so
+ * FLOAT32 and S16 get equal buffering duration. */
+#define SHIM_WRITE_SLACK_USEC 250000
+#define SHIM_RING_FLOOR_USEC 750000
 
 static volatile int pcm_closes_in_flight;
 
@@ -60,10 +61,15 @@ adjust_attr(pa_stream *s, const pa_buffer_attr *in)
     if (a->prebuf == (uint32_t)-1)
         a->prebuf = a->tlength - a->minreq;
     {
-        size_t need = (size_t)a->tlength + SHIM_WRITE_SLACK;
+        size_t need = (size_t)a->tlength;
+        size_t slack = (size_t)pa_usec_to_bytes(SHIM_WRITE_SLACK_USEC, &s->ss);
+        size_t floor = (size_t)pa_usec_to_bytes(SHIM_RING_FLOOR_USEC, &s->ss);
 
-        if (need < 72 * 1024)
-            need = 72 * 1024;
+        if (slack < fs)
+            slack = fs;
+        need += slack;
+        if (need < floor)
+            need = floor;
         if (!s->rb) {
             s->rb = ring_new(need);
         } else if (ring_capacity(s->rb) < need && ring_readable(s->rb) == 0) {
